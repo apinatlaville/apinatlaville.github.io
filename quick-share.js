@@ -31,6 +31,44 @@
     return !!(pub.uid && meta.createdBy.uid === pub.uid);
   }
 
+  /** Contributeur (pas le créateur initial) qui ajoute une version. */
+  function isCollaboratorOf(existing, pub) {
+    if (!existing || !existing.createdBy || !existing.createdBy.uid) return false;
+    pub = pub || publisherInfo();
+    return !!(pub.uid && existing.createdBy.uid !== pub.uid);
+  }
+
+  /**
+   * Fusion meta à la publication : createdBy figé.
+   * Un contributeur ne vole NI le nom, NI la matière, NI sourceGroupId
+   * (sinon la prochaine 1ʳᵉ publication d’un autre dossier devient v5 de ce pack).
+   */
+  function mergePackMetaOnPublish(existing, incoming, pub) {
+    var next = Object.assign({}, incoming);
+    if (!existing) {
+      if (!next.forkedFrom) delete next.forkedFrom;
+      if (!next.originPackId) delete next.originPackId;
+      return next;
+    }
+    next.createdAt = existing.createdAt || incoming.createdAt;
+    next.createdBy = existing.createdBy || incoming.createdBy || pub;
+    if (isCollaboratorOf(existing, pub)) {
+      next.name = existing.name || incoming.name;
+      next.suggestedMat = existing.suggestedMat || incoming.suggestedMat || '';
+      next.suggestedColor = existing.suggestedColor || incoming.suggestedColor || '';
+      next.sourceGroupId = existing.sourceGroupId || incoming.sourceGroupId || '';
+      next.forkedFrom = existing.forkedFrom || incoming.forkedFrom || '';
+      next.originPackId = existing.originPackId || incoming.originPackId || incoming.forkedFrom || '';
+    } else {
+      next.sourceGroupId = incoming.sourceGroupId || existing.sourceGroupId || '';
+      next.forkedFrom = incoming.forkedFrom || existing.forkedFrom || '';
+      next.originPackId = incoming.originPackId || existing.originPackId || incoming.forkedFrom || '';
+    }
+    if (!next.forkedFrom) delete next.forkedFrom;
+    if (!next.originPackId) delete next.originPackId;
+    return next;
+  }
+
   function esc(s) {
     return String(s == null ? '' : s)
       .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -222,6 +260,21 @@
     return lineagePackIds(g.shared).indexOf(String(packId)) >= 0;
   }
 
+  function matKey(m) {
+    return String(m || '').trim();
+  }
+
+  /** Les deux matières sont renseignées et différentes (ANGL vs PHYS). */
+  function matsConflict(a, b) {
+    a = matKey(a);
+    b = matKey(b);
+    return !!(a && b && a !== b);
+  }
+
+  function packSuggestedMat(packMeta, versionDoc) {
+    return matKey((packMeta && packMeta.suggestedMat) || (versionDoc && versionDoc.suggestedMat) || '');
+  }
+
   /**
    * Recouvrement contenu (contentId puis empreinte texte) entre un pack et un dossier local.
    * @returns {{ group:object, hits:number, total:number, ratio:number }|null}
@@ -249,6 +302,7 @@
         if (fp && byFp[fp]) hits++;
       });
       var ratio = hits / packCards.length;
+      if (preferMat && matsConflict(g.mat, preferMat)) return;
       var matBonus = (preferMat && g.mat && g.mat === preferMat) ? 0.01 : 0;
       var score = hits + matBonus;
       if (!best || score > best.score || (score === best.score && ratio > best.ratio)) {
@@ -266,10 +320,12 @@
    * Un .find() prenait le premier (souvent un vieux clone à v1) alors qu’un
    * autre dossier — la source, ou la version la plus haute — est déjà à jour.
    */
-  function groupInstallScore(g, packId, sourceGroupId) {
+  function groupInstallScore(g, packId, sourceGroupId, packMat) {
     if (!g) return -1;
     var score = 0;
     if (sourceGroupId && g.id === sourceGroupId) score += 100000;
+    /* Jamais un dossier PHYS pour un pack ANGL (sauf si c’est vraiment la source). */
+    if (matsConflict(g.mat, packMat) && !(sourceGroupId && g.id === sourceGroupId)) return -1;
     var sh = g.shared || {};
     var pid = String(packId || '');
     if (pid && String(sh.packId || '') === pid) score += 10000;
@@ -282,14 +338,14 @@
     return score;
   }
 
-  function pickBestLinkedGroup(packId, sourceGroupId) {
+  function pickBestLinkedGroup(packId, sourceGroupId, packMat) {
     packId = String(packId || '').trim();
     sourceGroupId = String(sourceGroupId || '').trim();
     if (!packId && !sourceGroupId) return null;
     var best = null;
     var bestScore = -1;
     (window.D.quickGroups || []).forEach(function (g) {
-      var s = groupInstallScore(g, packId, sourceGroupId);
+      var s = groupInstallScore(g, packId, sourceGroupId, packMat);
       if (s > bestScore) {
         best = g;
         bestScore = s;
@@ -307,16 +363,66 @@
    */
   function findLocalGroupForPack(packId, versionDoc, preferMat, packMeta) {
     packId = String(packId || '').trim();
+    var packMat = matKey(preferMat) || packSuggestedMat(packMeta, versionDoc);
     var sourceGroupId = (packMeta && packMeta.sourceGroupId)
       || (versionDoc && versionDoc.sourceGroupId)
       || '';
-    var best = pickBestLinkedGroup(packId, sourceGroupId);
+    var best = pickBestLinkedGroup(packId, sourceGroupId, packMat);
+    if (best && matsConflict(best.mat, packMat) && !(sourceGroupId && best.id === sourceGroupId)) {
+      best = null;
+    }
     if (best) return best;
     if (versionDoc) {
-      var ov = bestContentOverlapGroup(versionDoc, preferMat);
-      if (ov && ov.group) return ov.group;
+      var ov = bestContentOverlapGroup(versionDoc, packMat);
+      if (ov && ov.group && !matsConflict(ov.group.mat, packMat)) return ov.group;
     }
     return null;
+  }
+
+  function groupsLinkedToPack(packId) {
+    packId = String(packId || '');
+    if (!packId) return [];
+    return (window.D.quickGroups || []).filter(function (g) {
+      return g && g.shared && String(g.shared.packId) === packId;
+    });
+  }
+
+  function groupNamesDiffer(groups) {
+    var seen = Object.create(null);
+    var n = 0;
+    (groups || []).forEach(function (g) {
+      var k = String((g && g.name) || '').trim().toLowerCase();
+      if (!seen[k]) { seen[k] = true; n++; }
+    });
+    return n > 1;
+  }
+
+  /**
+   * Un pack, un dossier. Si Fourier v1, Vectorielle v3 et Liaison v5
+   * pointent vers le même packId, on garde le plus ANCIEN (v1) — pas le
+   * sourceGroupId volé par une 1ʳᵉ publication, ni suggestedMat réécrit.
+   * Les imports (imported) restent liés.
+   */
+  function canonicalLocalGroupForPack(meta, linked) {
+    linked = (linked || []).filter(function (g) { return g && g.shared; });
+    if (!linked.length) return null;
+    var originals = linked.filter(function (g) { return !g.shared.imported; });
+    var pool = originals.length ? originals : linked;
+    if (pool.length > 1 && !groupNamesDiffer(pool) && meta) {
+      var packMat = packSuggestedMat(meta);
+      var sameMat = packMat ? pool.filter(function (g) { return !matsConflict(g.mat, packMat); }) : [];
+      if (sameMat.length) pool = sameMat;
+      var src = String((meta && meta.sourceGroupId) || '');
+      var srcG = src && pool.find(function (g) { return g.id === src; });
+      if (srcG) return srcG;
+    }
+    pool.sort(function (a, b) {
+      var va = Number(a.shared.installedVersion || a.shared.publishedVersion || 0);
+      var vb = Number(b.shared.installedVersion || b.shared.publishedVersion || 0);
+      if (va !== vb) return va - vb;
+      return String(a.id).localeCompare(String(b.id));
+    });
+    return pool[0] || null;
   }
 
   /** Autre dossier local encore vivant = source catalogue de ce pack. */
@@ -330,11 +436,68 @@
 
   /**
    * Publier depuis ce dossier écraserait le pack d’un AUTRE dossier encore là
-   * (ghost link / Portage). Dans ce cas on crée un nouveau pack.
+   * (ghost link / Portage / 1ʳᵉ publication collée sur un pack déjà versionné).
+   * Dans ce cas on crée un nouveau pack.
    */
   function shouldNotOverwritePack(g, meta) {
     if (!g || !meta) return false;
-    return !!livingSourceGroup(meta, g.id);
+    if (livingSourceGroup(meta, g.id)) return true;
+    var others = groupsLinkedToPack(meta.packId).filter(function (x) {
+      return x && x.id !== g.id;
+    });
+    if (!others.length) return false;
+    var self = (g.shared && String(g.shared.packId) === String(meta.packId))
+      ? g
+      : Object.assign({}, g, {
+        shared: {
+          packId: meta.packId,
+          installedVersion: Number((g.shared && (g.shared.installedVersion || g.shared.publishedVersion)) || 9999),
+          imported: false
+        }
+      });
+    var canon = canonicalLocalGroupForPack(meta, others.concat([self]));
+    return !!(canon && canon.id !== g.id);
+  }
+
+  /**
+   * Retire les liens catalogue fantômes (cartes inchangées) :
+   * - matière du dossier ≠ matière du pack (sauf source)
+   * - plusieurs dossiers distincts sur le même packId → on n’en garde qu’un
+   */
+  function pruneCrossMatShareLinks(list) {
+    var byId = Object.create(null);
+    (list || []).forEach(function (p) {
+      if (p && p.packId) byId[p.packId] = p;
+    });
+    var n = 0;
+    var buckets = Object.create(null);
+    (window.D.quickGroups || []).forEach(function (g) {
+      if (!g || !g.shared || !g.shared.packId) return;
+      var pid = String(g.shared.packId);
+      if (!buckets[pid]) buckets[pid] = [];
+      buckets[pid].push(g);
+    });
+    Object.keys(buckets).forEach(function (pid) {
+      var linked = buckets[pid];
+      var meta = byId[pid] || { packId: pid };
+      if (linked.length === 1) {
+        var only = linked[0];
+        if (meta.suggestedMat && matsConflict(only.mat, meta.suggestedMat)
+            && meta.sourceGroupId !== only.id) {
+          delete only.shared;
+          n++;
+        }
+        return;
+      }
+      var keep = canonicalLocalGroupForPack(meta, linked);
+      linked.forEach(function (g) {
+        if (keep && g.id === keep.id) return;
+        if (g.shared && g.shared.imported) return;
+        delete g.shared;
+        n++;
+      });
+    });
+    return n;
   }
 
   /**
@@ -521,17 +684,12 @@
       ? Number(existing.latestVersion) + 1
       : 1;
     var versionFinal = Object.assign({}, versionDoc, { version: nextVersion });
-    var metaFinal = Object.assign({}, meta, {
+    var pub = meta.lastPublishedBy || publisherInfo();
+    var metaFinal = mergePackMetaOnPublish(existing, Object.assign({}, meta, {
       latestVersion: nextVersion,
       cardCount: (versionFinal.cards && versionFinal.cards.length) || meta.cardCount || 0,
-      createdAt: (existing && existing.createdAt) || meta.createdAt,
-      createdBy: (existing && existing.createdBy) || meta.createdBy,
-      sourceGroupId: meta.sourceGroupId || (existing && existing.sourceGroupId) || '',
-      forkedFrom: meta.forkedFrom || (existing && existing.forkedFrom) || '',
-      originPackId: meta.originPackId || (existing && existing.originPackId) || meta.forkedFrom || ''
-    });
-    if (!metaFinal.forkedFrom) delete metaFinal.forkedFrom;
-    if (!metaFinal.originPackId) delete metaFinal.originPackId;
+      lastPublishedBy: pub
+    }), pub);
     pack.meta = metaFinal;
     pack.versions[String(nextVersion)] = versionFinal;
     store.packs[meta.packId] = pack;
@@ -615,20 +773,12 @@
           ? Number(existing.latestVersion) + 1
           : 1;
         var versionFinal = Object.assign({}, versionDoc, { version: nextVersion });
-        var metaFinal = Object.assign({}, meta, {
+        var metaFinal = mergePackMetaOnPublish(existing, Object.assign({}, meta, {
           packId: packId,
           latestVersion: nextVersion,
           cardCount: (versionFinal.cards && versionFinal.cards.length) || meta.cardCount || 0,
-          createdAt: (existing && existing.createdAt) || meta.createdAt,
-          createdBy: (existing && existing.createdBy) || meta.createdBy || pub,
-          lastPublishedBy: pub,
-          sourceGroupId: meta.sourceGroupId || (existing && existing.sourceGroupId) || '',
-          forkedFrom: meta.forkedFrom || (existing && existing.forkedFrom) || '',
-          originPackId: meta.originPackId || (existing && existing.originPackId)
-            || meta.forkedFrom || (existing && existing.forkedFrom) || ''
-        });
-        if (!metaFinal.forkedFrom) delete metaFinal.forkedFrom;
-        if (!metaFinal.originPackId) delete metaFinal.originPackId;
+          lastPublishedBy: pub
+        }), pub);
         var verRef = window.doc(window.db, COLLECTION, packId, 'versions', String(nextVersion));
         transaction.set(packRef, metaFinal, { merge: true });
         transaction.set(verRef, versionFinal);
@@ -637,10 +787,23 @@
     }
 
     var packRef = window.doc(window.db, COLLECTION, packId);
-    var verRef = window.doc(window.db, COLLECTION, packId, 'versions', String(versionDoc.version));
-    await window.setDoc(packRef, meta, { merge: true });
-    await window.setDoc(verRef, versionDoc);
-    return { meta: meta, version: versionDoc.version };
+    var snap = null;
+    try { snap = await window.getDoc(packRef); } catch (e) { snap = null; }
+    var existing = snap && snap.exists() ? (snap.data() || {}) : null;
+    var nextVersion = existing && existing.latestVersion != null
+      ? Number(existing.latestVersion) + 1
+      : (versionDoc.version || 1);
+    var versionFinal = Object.assign({}, versionDoc, { version: nextVersion });
+    var metaFinal = mergePackMetaOnPublish(existing, Object.assign({}, meta, {
+      packId: packId,
+      latestVersion: nextVersion,
+      cardCount: (versionFinal.cards && versionFinal.cards.length) || meta.cardCount || 0,
+      lastPublishedBy: pub
+    }), pub);
+    var verRef = window.doc(window.db, COLLECTION, packId, 'versions', String(nextVersion));
+    await window.setDoc(packRef, metaFinal, { merge: true });
+    await window.setDoc(verRef, versionFinal);
+    return { meta: metaFinal, version: nextVersion };
   }
 
   async function cloudDeletePack(packId) {
@@ -667,11 +830,11 @@
   }
 
   /**
-   * Retrouve le pack catalogue de ce dossier (créateur = toi).
-   * 1) sourceGroupId exact
-   * 2) repli legacy : un seul pack à toi avec le même nom (pas de matching contenu)
+   * Retrouve le pack catalogue de CE dossier (créateur = toi).
+   * Uniquement sourceGroupId exact : jamais le nom (sinon une 1ʳᵉ publication
+   * devient v5 du pack d’un autre dossier, surtout après une version tierce).
    */
-  async function findReusablePackMeta(groupId, groupName) {
+  async function findReusablePackMeta(groupId, groupName, groupMat) {
     if (!groupId) return null;
     var list;
     try { list = await window.QuickShare.listPacks(); } catch (e) { return null; }
@@ -687,29 +850,23 @@
       bySrc.sort(function (a, b) {
         return String(a.createdAt || '').localeCompare(String(b.createdAt || ''));
       });
-      return bySrc[0];
-    }
-
-    // Legacy (packs publiés avant sourceGroupId) : nom unique chez moi uniquement
-    var name = String(groupName || '').trim().toLowerCase();
-    if (name) {
-      var byName = mine.filter(function (p) {
-        return String(p.name || '').trim().toLowerCase() === name;
-      });
-      if (byName.length === 1) {
-        /* Un autre dossier vivant est encore la source → ne pas réécrire son pack. */
-        if (shouldNotOverwritePack({ id: groupId }, byName[0])) return null;
-        return byName[0];
+      if (matsConflict(groupMat, bySrc[0].suggestedMat)) return null;
+      /* sourceGroupId volé par une 1ʳᵉ pub : un plus ancien dossier local
+         tient encore ce pack → ne pas le récupérer. */
+      if (shouldNotOverwritePack({ id: groupId, mat: groupMat, name: groupName }, bySrc[0])) {
+        return null;
       }
+      return bySrc[0];
     }
     return null;
   }
 
   /**
    * Un dossier → un pack → des versions (collaboratif).
-   * 1) shared.packId local → toujours ce pack (même si tu n’es pas le créateur)
-   * 2) sourceGroupId / nom unique catalogue (tes packs)
-   * 3) packId stable uid+dossier
+   * 1) shared.packId local → ce pack (créateur ou contributeur volontaire)
+   * 2) sourceGroupId exact (lien local perdu, MÊME dossier)
+   * 3) packId stable uid+dossier, seulement s’il appartient déjà à CE dossier
+   * 1ʳᵉ publication d’un dossier sans lien → toujours un pack neuf (v1).
    * opts.fork (rare) : nouveau packId séparé — non proposé par l’UI normale.
    */
   async function resolvePublishTarget(g, shared, pub, forking) {
@@ -762,26 +919,38 @@
           detached: true
         };
       }
-      /* Même packId que le dossier lié — créateur ou contributeur */
+      /* Lien local volontaire (créateur ou import contributeur) → ce pack,
+         même si la matière locale a divergé. Un contributeur ne doit pas
+         être détaché : c’est une nouvelle version, pas un pack neuf. */
       return { packId: packId, existingMeta: existingMeta, forking: false };
     }
 
-    var recovered = await findReusablePackMeta(g.id, g.name);
-    if (recovered && recovered.packId && !shouldNotOverwritePack(g, recovered)) {
+    var recovered = await findReusablePackMeta(g.id, g.name, g.mat);
+    if (recovered && recovered.packId
+        && String(recovered.sourceGroupId || '') === String(g.id)
+        && !shouldNotOverwritePack(g, recovered)
+        && !matsConflict(g.mat, recovered.suggestedMat)) {
       return { packId: recovered.packId, existingMeta: recovered, forking: false };
     }
 
     packId = stablePackId(pub.uid, g.id);
     try { existingMeta = await window.QuickShare.getMeta(packId); } catch (e) { existingMeta = null; }
-    if (existingMeta && !isSamePublisher(existingMeta)) {
-      /* Collision d’id stable avec un pack tiers sans lien local → id frais, pas un fork « lié » */
-      return {
-        packId: genPackId(),
-        existingMeta: null,
-        forking: false,
-        forkedFrom: '',
-        originPackId: ''
-      };
+    if (existingMeta) {
+      var src = String(existingMeta.sourceGroupId || '');
+      var belongsHere = src === String(g.id);
+      /* Collision d’id, pack d’un autre dossier, ou pack déjà versionné ailleurs
+         → pack neuf. Une 1ʳᵉ publication ne doit jamais devenir v5 d’un autre. */
+      if (!belongsHere || !isSamePublisher(existingMeta)
+          || matsConflict(g.mat, existingMeta.suggestedMat)) {
+        return {
+          packId: genPackId(),
+          existingMeta: null,
+          forking: false,
+          forkedFrom: '',
+          originPackId: '',
+          detached: true
+        };
+      }
     }
     return { packId: packId, existingMeta: existingMeta, forking: false };
   }
@@ -880,6 +1049,7 @@
         if (g.shared && g.shared.packId) return;
         var meta = bySrc[g.id];
         if (!meta || !meta.packId) return;
+        if (matsConflict(g.mat, meta.suggestedMat)) return;
         var taken = (window.D.quickGroups || []).some(function (x) {
           return x && x.id !== g.id && x.shared && String(x.shared.packId) === String(meta.packId);
         });
@@ -979,11 +1149,12 @@
         })
         .then(function (n) {
           return window.QuickShare.listPacks().then(function (list) {
+            var nPrune = pruneCrossMatShareLinks(list);
             var nHeal = healOwnerInstalls(list);
-            if (nHeal && typeof window.save === 'function') {
+            if ((nPrune || nHeal) && typeof window.save === 'function') {
               Promise.resolve(window.save({ waitCloud: false })).catch(function () {});
             }
-            return n + nHeal;
+            return n + nPrune + nHeal;
           }).catch(function () { return n; });
         })
         .catch(function () { return 0; })
@@ -1014,8 +1185,8 @@
     /**
      * Publie le dossier vers le catalogue.
      * - Pack déjà lié (shared.packId) : nouvelle version du même packId
-     *   (créateur ou contributeur — createdBy inchangé).
-     * - Sinon : crée / réutilise ton pack.
+     *   (créateur ou contributeur — createdBy / sourceGroupId figés pour un tiers).
+     * - Sinon : pack neuf (v1), sauf si sourceGroupId est exactement CE dossier.
      * - opts.fork : nouveau packId séparé (API rare, pas l’UI par défaut).
      * Suppression catalogue = créateur initial uniquement (deletePack).
      */
@@ -1050,9 +1221,12 @@
         || forkedFrom
         || (opts.fork ? '' : packId)
         || packId;
+      var collab = isCollaboratorOf(existingMeta, pub);
       var meta = {
         packId: packId,
-        name: g.name || 'Dossier',
+        name: collab
+          ? ((existingMeta && existingMeta.name) || g.name || 'Dossier')
+          : (g.name || 'Dossier'),
         visibility: 'public',
         latestVersion: 1,
         cardCount: cards.length,
@@ -1060,9 +1234,15 @@
         createdAt: (existingMeta && existingMeta.createdAt) || versionDoc.publishedAt,
         createdBy: (existingMeta && existingMeta.createdBy) || pub,
         lastPublishedBy: pub,
-        suggestedMat: g.mat || '',
-        suggestedColor: g.color || '',
-        sourceGroupId: g.id || (existingMeta && existingMeta.sourceGroupId) || '',
+        suggestedMat: collab
+          ? ((existingMeta && existingMeta.suggestedMat) || g.mat || '')
+          : (g.mat || ''),
+        suggestedColor: collab
+          ? ((existingMeta && existingMeta.suggestedColor) || g.color || '')
+          : (g.color || ''),
+        sourceGroupId: collab
+          ? ((existingMeta && existingMeta.sourceGroupId) || g.id || '')
+          : (g.id || (existingMeta && existingMeta.sourceGroupId) || ''),
         schema: SCHEMA
       };
       if (forkedFrom) meta.forkedFrom = forkedFrom;
@@ -1105,6 +1285,7 @@
     },
 
     healOwnerInstalls: healOwnerInstalls,
+    pruneCrossMatShareLinks: pruneCrossMatShareLinks,
 
     installedLinks: function () {
       return (window.D.quickGroups || []).filter(function (g) {
@@ -1115,15 +1296,20 @@
     /** Index packId → meilleur groupe local (source / version haute, pas le 1er). */
     installedByPackIndex: function (packMetas) {
       var sourceByPack = Object.create(null);
+      var metaByPack = Object.create(null);
       (packMetas || []).forEach(function (p) {
-        if (p && p.packId && p.sourceGroupId) sourceByPack[p.packId] = p.sourceGroupId;
+        if (!p || !p.packId) return;
+        metaByPack[p.packId] = p;
+        if (p.sourceGroupId) sourceByPack[p.packId] = p.sourceGroupId;
       });
       var buckets = Object.create(null);
       (window.D.quickGroups || []).forEach(function (g) {
         if (!g) return;
         var ids = g.shared ? lineagePackIds(g.shared) : [];
         Object.keys(sourceByPack).forEach(function (pid) {
-          if (g.id === sourceByPack[pid] && ids.indexOf(pid) < 0) ids.push(pid);
+          if (g.id !== sourceByPack[pid] || ids.indexOf(pid) >= 0) return;
+          if (matsConflict(g.mat, metaByPack[pid] && metaByPack[pid].suggestedMat)) return;
+          ids.push(pid);
         });
         ids.forEach(function (id) {
           if (!buckets[id]) buckets[id] = [];
@@ -1134,8 +1320,9 @@
       Object.keys(buckets).forEach(function (id) {
         var best = null;
         var bestScore = -1;
+        var pMat = metaByPack[id] && metaByPack[id].suggestedMat;
         buckets[id].forEach(function (g) {
-          var s = groupInstallScore(g, id, sourceByPack[id] || '');
+          var s = groupInstallScore(g, id, sourceByPack[id] || '', pMat);
           if (s > bestScore) {
             best = g;
             bestScore = s;
@@ -1481,6 +1668,17 @@
       /* Garde-fou absolu : jamais un 2e dossier pour le même pack / même contenu */
       var preferMat = (prefs && prefs.mat) || (packMeta && packMeta.suggestedMat) || '';
       var existing = findLocalGroupForPack(packMeta && packMeta.packId, versionDoc, preferMat, packMeta);
+      if (existing && matsConflict(existing.mat, preferMat)) existing = null;
+      /* Ne pas fusionner l’install dans un dossier d’un AUTRE nom non lié
+         (ex. overlap « Liaison » vs pack Fourier). */
+      if (existing && packMeta) {
+        var alreadyLinked = existing.shared
+          && String(existing.shared.packId) === String(packMeta.packId);
+        var isSource = packMeta.sourceGroupId && packMeta.sourceGroupId === existing.id;
+        var sameName = String(existing.name || '').trim().toLowerCase()
+          === String((packMeta.name || (versionDoc && versionDoc.name) || '')).trim().toLowerCase();
+        if (!alreadyLinked && !isSource && !sameName) existing = null;
+      }
       if (existing) {
         var existingOwned = !!(existing.shared && existing.shared.packId && !existing.shared.imported);
         window.QuickShare.applyVersionToGroup(existing.id, versionDoc, {
