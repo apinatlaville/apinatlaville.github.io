@@ -182,11 +182,34 @@ span.flatpickr-weekday {
 .choices.fc-choices .choices__list[aria-expanded] {
   color-scheme: dark;
 }
-.choices.fc-choices .choices__input {
-  background: transparent;
-  color: var(--txt);
-  margin-bottom: 0;
+.choices.fc-choices .choices__input,
+.choices.fc-choices[data-type*="select-one"] .choices__input,
+.fc-choices-dropdown--portal .choices__input {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  background: rgba(20, 24, 36, 0.98) !important;
+  color: #e8eefc !important;
+  border: none;
+  border-bottom: 0.5px solid rgba(130, 165, 255, 0.22);
+  margin: 0;
+  padding: 10px 12px;
   font-size: 13px;
+  font-family: inherit;
+  -webkit-appearance: none;
+  appearance: none;
+  color-scheme: dark;
+}
+.choices.fc-choices .choices__input::placeholder,
+.fc-choices-dropdown--portal .choices__input::placeholder {
+  color: #8a94a8;
+  opacity: 1;
+}
+/* Dropdown porté sur body : le champ n’est plus sous .choices → fond blanc Safari sinon */
+.fc-choices-dropdown--portal .choices__input {
+  position: sticky;
+  top: 0;
+  z-index: 2;
 }
 .choices.fc-choices[data-type*="select-one"]::after {
   border-color: var(--mut) transparent transparent;

@@ -76,6 +76,7 @@
     var inOv = !!(sel.closest && sel.closest('.ov'));
     var inst = new Choices(sel, {
       searchEnabled: n > 12,
+      searchPlaceholderValue: 'Rechercher…',
       itemSelectText: '',
       shouldSort: false,
       allowHTML: false,
@@ -88,16 +89,57 @@
     sel._choices = inst;
 
     /**
-     * Choices écoute mousedown sur containerOuter uniquement.
-     * Si le dropdown est porté sur body, un clic sur une option est « hors conteneur »
-     * → hideDropdown sans sélection (matière / chapitre figés).
+     * Choices écoute mousedown/click sur document et ne teste que containerOuter.
+     * Dropdown porté sur body = « dehors » → hideDropdown (option non prise, recherche
+     * impossible). On retient hideDropdown pendant un clic dans le champ Recherche
+     * (sans stopPropagation en capture, sinon l’input ne reçoit jamais le focus).
      */
+    function wrapHideWhileSearch(instRef) {
+      if (!instRef || instRef._fcHideWrapped) return;
+      instRef._fcHideWrapped = true;
+      var origHide = instRef.hideDropdown && instRef.hideDropdown.bind(instRef);
+      instRef.hideDropdown = function () {
+        if (instRef._fcHoldOpen) return;
+        if (typeof origHide === 'function') return origHide.apply(instRef, arguments);
+      };
+    }
+
+    function isSearchUi(t) {
+      if (!t || !t.closest) return false;
+      if (t.closest('input, textarea')) return true;
+      if (t.classList && t.classList.contains('choices__input')) return true;
+      return false;
+    }
+
     function bindPortalChoicePick(dd) {
       if (!dd || dd._fcPortalPickBound) return;
       dd._fcPortalPickBound = true;
+      wrapHideWhileSearch(inst);
+
+      function holdIfSearch(ev) {
+        var t = ev.target;
+        if (isSearchUi(t)) inst._fcHoldOpen = true;
+      }
+      function releaseHold() {
+        setTimeout(function () { inst._fcHoldOpen = false; }, 0);
+      }
+      dd.addEventListener('mousedown', holdIfSearch, true);
+      dd.addEventListener('pointerdown', holdIfSearch, true);
+      dd.addEventListener('mouseup', releaseHold, true);
+      dd.addEventListener('pointerup', releaseHold, true);
+
+      /* Bubble : le clic recherche n’est pas un clic « dehors » pour Choices. */
+      function stopBubbleOnSearch(ev) {
+        if (isSearchUi(ev.target)) ev.stopPropagation();
+      }
+      dd.addEventListener('mousedown', stopBubbleOnSearch, false);
+      dd.addEventListener('click', stopBubbleOnSearch, false);
+
       dd.addEventListener('mousedown', function (ev) {
         var t = ev.target;
         if (!t || !t.closest) return;
+        /* Ne pas stopper en capture : l’input doit recevoir mousedown pour le focus. */
+        if (isSearchUi(t)) return;
         var choiceEl = t.closest('[data-choice-selectable]');
         if (!choiceEl || choiceEl.hasAttribute('data-choice-disabled')) return;
         var val = choiceEl.getAttribute('data-value');
@@ -108,6 +150,7 @@
           val = ta.value;
         } catch (eDec) { /* keep raw */ }
         try {
+          inst._fcHoldOpen = false;
           inst.setChoiceByValue(val);
           if (sel.value !== val) sel.value = val;
           sel.dispatchEvent(new Event('change', { bubbles: true }));
@@ -118,6 +161,16 @@
       }, true);
     }
 
+    function focusPortalSearch(dd) {
+      if (!dd || !dd.querySelector) return;
+      var inp = dd.querySelector('input.choices__input, input[type="search"], input[type="text"]');
+      if (!inp) return;
+      if (!inp.getAttribute('placeholder')) inp.setAttribute('placeholder', 'Rechercher…');
+      try {
+        if (typeof inp.focus === 'function') inp.focus();
+      } catch (eF) { /* ignore */ }
+    }
+
     // Dans un overlay scrollable, le dropdown est clipé : le passer en fixed sur body.
     if (inOv && inst.passedElement && inst.passedElement.element) {
       var el = inst.passedElement.element;
@@ -126,7 +179,9 @@
           var dd = inst.dropdown && inst.dropdown.element;
           var outer = inst.containerOuter && inst.containerOuter.element;
           if (!dd || !outer) return;
-          var rect = outer.getBoundingClientRect();
+          var visual = (sel.closest && sel.closest('.choices')) || outer;
+          var box = (visual.querySelector && visual.querySelector('.choices__inner')) || visual;
+          var rect = box.getBoundingClientRect();
           if (dd.parentElement !== document.body) {
             document.body.appendChild(dd);
             dd.classList.add('fc-choices-dropdown--portal');
@@ -137,6 +192,7 @@
           dd.style.width = Math.round(rect.width) + 'px';
           dd.style.zIndex = '10050';
           bindPortalChoicePick(dd);
+          setTimeout(function () { focusPortalSearch(dd); }, 0);
         } catch (e) { /* ignore */ }
       });
       el.addEventListener('hideDropdown', function () {

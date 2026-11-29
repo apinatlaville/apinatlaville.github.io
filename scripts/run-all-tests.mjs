@@ -49,6 +49,7 @@ const RULES = {
   'test-quick-share-install': 'Partage : pack propriétaire pas « non installé » à cause d’un clone, pas d’écrasement avec moins de cartes',
   'test-quick-share-matiere': 'Partage : 1ʳᵉ publication = pack neuf (v1), pas v5 d’un pack déjà versionné par un tiers ; un pack ANGL ne se lie pas à un dossier PHYS',
   'test-latex-stretchy': 'LaTeX : \\left autour d’une fraction → \\bigl (Safari, pas de parenthèses géantes)',
+  'test-form-controls-search': 'Listes Choices : champ Rechercher utilisable (menu porté, pas de fond blanc Safari)',
 };
 
 function ruleFor(name) {
