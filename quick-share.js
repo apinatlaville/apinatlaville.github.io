@@ -806,6 +806,19 @@
     return { meta: metaFinal, version: nextVersion };
   }
 
+  function isSharePermissionDenied(err) {
+    if (!err) return false;
+    var code = err.code || err.code_ || '';
+    var msg = String(err.message || err || '');
+    return code === 'permission-denied'
+      || /insufficient permissions|permission[\s_-]?denied|missing or insufficient|pas d['’]autorisation/i.test(msg);
+  }
+
+  function shareDeleteDeniedMessage() {
+    return 'Pas d’autorisation pour retirer ce pack du catalogue. '
+      + 'Connecte-toi avec le compte Google qui l’a créé. Tes cartes locales ne sont pas effacées.';
+  }
+
   async function cloudDeletePack(packId) {
     if (!window.deleteDoc || !window.doc) {
       throw new Error('Suppression cloud indisponible — recharge la page.');
@@ -816,9 +829,19 @@
       var v = versions[i];
       var verId = v && v.version != null ? String(v.version) : null;
       if (!verId) continue;
-      await window.deleteDoc(window.doc(window.db, COLLECTION, packId, 'versions', verId));
+      try {
+        await window.deleteDoc(window.doc(window.db, COLLECTION, packId, 'versions', verId));
+      } catch (e) {
+        /* Une version refusée ne doit pas bloquer le retrait du pack catalogue. */
+        if (!isSharePermissionDenied(e)) throw e;
+      }
     }
-    await window.deleteDoc(window.doc(window.db, COLLECTION, packId));
+    try {
+      await window.deleteDoc(window.doc(window.db, COLLECTION, packId));
+    } catch (e) {
+      if (isSharePermissionDenied(e)) throw new Error(shareDeleteDeniedMessage());
+      throw e;
+    }
   }
 
   function localDeletePack(packId) {
@@ -1174,7 +1197,7 @@
       var meta = await window.QuickShare.getMeta(packId);
       if (!meta) throw new Error('Pack introuvable.');
       if (!isSamePublisher(meta) && !(isLocalMode() && meta.createdBy && meta.createdBy.uid === 'local')) {
-        throw new Error('Seul le créateur initial du pack peut le supprimer du catalogue.');
+        throw new Error(shareDeleteDeniedMessage());
       }
       if (canUseCloud()) await cloudDeletePack(packId);
       else localDeletePack(packId);

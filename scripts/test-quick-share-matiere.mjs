@@ -422,6 +422,70 @@ function testCrossPackMagnetNtq() {
   assert(env.D.exercices.length === 2, 'cartes intactes');
 }
 
+async function testOwnerCanDeletePackKeepsCards() {
+  console.log('\n· créateur : supprimer du catalogue retire le pack, pas les cartes');
+  const env = envBase();
+  env.D.quickGroups = [{
+    id: 'QG-ANEL',
+    name: 'Liaison, arguments et descriptions (IA+)',
+    mat: 'ANGL',
+    shared: { packId: 'P-P5U85F38A', installedVersion: 5, publishedVersion: 5 }
+  }];
+  env.D.exercices = [card('Y-L1', 'QG-ANEL', 1), card('Y-L2', 'QG-ANEL', 2)];
+  seedLocalPack(env, liaisonMeta({
+    latestVersion: 5,
+    createdBy: { uid: 'anel', name: 'Anel' }
+  }), { 5: { version: 5, cards: vCards(2, 'n') } });
+  const cardsBefore = JSON.stringify(env.D.exercices);
+  const QS = loadQuickShare(env);
+  const ok = await QS.deletePack('P-P5U85F38A');
+  assert(ok === true, 'deletePack réussit pour le créateur');
+  const gone = await QS.getMeta('P-P5U85F38A');
+  assert(!gone, 'pack retiré du catalogue local');
+  assert(JSON.stringify(env.D.exercices) === cardsBefore, 'cartes locales intactes');
+  assert(!env.D.quickGroups[0].shared, 'lien catalogue retiré du dossier');
+}
+
+async function testNonOwnerDeleteDenied() {
+  console.log('\n· autre compte : suppression catalogue refusée, pack et cartes intacts');
+  const env = envBase({
+    auth: { currentUser: { uid: 'solal', displayName: 'Solal' } }
+  });
+  env.D.quickGroups = [{
+    id: 'QG-SOLAL',
+    name: 'Ma copie',
+    mat: 'ANGL',
+    shared: { packId: 'P-P5U85F38A', installedVersion: 4, imported: true }
+  }];
+  env.D.exercices = [card('Y-S1', 'QG-SOLAL', 1)];
+  seedLocalPack(env, liaisonMeta({
+    createdBy: { uid: 'anel', name: 'Anel' }
+  }), { 4: { version: 4, cards: vCards(2, 's') } });
+  const QS = loadQuickShare(env);
+  let err = '';
+  try {
+    await QS.deletePack('P-P5U85F38A');
+  } catch (e) {
+    err = String(e && e.message || e);
+  }
+  assert(/pas d['’]autorisation/i.test(err), 'message « pas d’autorisation »');
+  const still = await QS.getMeta('P-P5U85F38A');
+  assert(still && still.packId === 'P-P5U85F38A', 'pack toujours là');
+  assert(env.D.exercices.length === 1, 'carte locale intacte');
+  assert(env.D.quickGroups[0].shared && env.D.quickGroups[0].shared.packId === 'P-P5U85F38A',
+    'lien local inchangé');
+}
+
+function testRulesPassPackIdToVersionDelete() {
+  console.log('\n· règles Firestore : delete versions avec packId explicite');
+  const src = fs.readFileSync(path.join(root, 'firestore.rules'), 'utf8');
+  assert(/canWritePackVersions\(packId\)/.test(src), 'canWritePackVersions(packId) sur versions');
+  assert(/function packCreatorUid\(id\)/.test(src), 'packCreatorUid(id) — plus de get() sans argument');
+  assert(/Pas d.autorisation|shareDeleteDeniedMessage/.test(
+    fs.readFileSync(path.join(root, 'quick-share.js'), 'utf8')
+  ), 'message français Pas d’autorisation côté client');
+}
+
 function testNoNameReuseInSource() {
   console.log('\n· plus de matching par nom dans findReusablePackMeta');
   const src = fs.readFileSync(path.join(root, 'quick-share.js'), 'utf8');
@@ -448,6 +512,9 @@ async function main() {
   await testDiagnosticFourFoldersOnePack();
   await testPublishLiaisonWhileStillLinkedCreatesNewPack();
   testCrossPackMagnetNtq();
+  await testOwnerCanDeletePackKeepsCards();
+  await testNonOwnerDeleteDenied();
+  testRulesPassPackIdToVersionDelete();
   testNoNameReuseInSource();
   testCacheBumped();
   console.log(`\n=== ${passed} passed, ${failed} failed ===`);
