@@ -2971,12 +2971,15 @@ body.anki-session-lock #ovAnkiSession.anki-deck-ov {
  margin-bottom: 4px;
 }
 #ovAnkiSession .anki-sess-r-body {
- overflow: visible;
+ overflow-x: hidden;
+ overflow-y: visible;
  max-width: 100%;
  min-width: 0;
 }
 #ovAnkiSession .anki-sess-q .latex-lab-preview-math,
 #ovAnkiSession .anki-sess-r-body .latex-lab-preview-math {
+ display: inline-block;
+ vertical-align: middle;
  font-size: 1.12em !important;
  line-height: 1.4 !important;
  max-width: 100%;
@@ -3312,11 +3315,33 @@ body.anki-session-lock #ovAnkiSession.anki-deck-ov {
  color: var(--mut);
  background: transparent;
  border: none;
+ white-space: nowrap;
+ word-break: normal;
+ overflow-wrap: normal;
+ overflow-x: hidden;
+ overflow-y: visible;
+ max-width: 100%;
+ min-width: 0;
 }
 #ovAnkiSession .anki-sess-q--solo {
  font-size: 22px;
  font-weight: 700;
  color: var(--txt);
+}
+#ovAnkiSession .anki-sess-r-body {
+ white-space: nowrap;
+ word-break: normal;
+ overflow-wrap: normal;
+ overflow-x: hidden;
+ overflow-y: visible;
+ max-width: 100%;
+ min-width: 0;
+}
+#ovAnkiSession .anki-sess-q.anki-sess-face--wrap,
+#ovAnkiSession .anki-sess-r-body.anki-sess-face--wrap {
+ white-space: pre-wrap;
+ word-break: break-word;
+ overflow-wrap: anywhere;
 }
 .anki-sess-r {
  background: rgba(80,216,144,0.08);

@@ -50,6 +50,7 @@ const RULES = {
   'test-quick-share-matiere': 'Partage : 1ʳᵉ publication = pack neuf (v1), pas v5 d’un pack déjà versionné par un tiers ; un pack ANGL ne se lie pas à un dossier PHYS',
   'test-latex-stretchy': 'LaTeX : \\left autour d’une fraction → \\bigl (Safari, pas de parenthèses géantes)',
   'test-form-controls-search': 'Listes Choices : champ Rechercher utilisable (menu porté, pas de fond blanc Safari)',
+  'test-anki-session-fit': 'Synchrotron : texte dans le cadre (élargir puis rétrécir, pas de retours ajoutés)',
 };
 
 function ruleFor(name) {

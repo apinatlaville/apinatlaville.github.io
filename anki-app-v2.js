@@ -1171,6 +1171,136 @@
     return s.indexOf('\\(') >= 0 || /\\[a-zA-Z[{]/.test(s);
   }
 
+  /**
+   * Session Synchrotron : agrandir le cadre, puis rétrécir la police.
+   * Ne touche pas au HTML / aux données des cartes. Les <br> auteurs restent.
+   */
+  var ANKI_SESS_FIT = {
+    baseMax: 860,
+    cap: 1400,
+    vwFrac: 0.96,
+    growStep: 32,
+    fontStep: 0.5,
+    minQ: 13,
+    minR: 12,
+    minSolo: 13
+  };
+
+  function ankiSessFitMaxWidth(vw) {
+    var v = Number(vw) || 0;
+    if (!(v > 0)) v = ANKI_SESS_FIT.cap;
+    return Math.min(ANKI_SESS_FIT.cap, Math.floor(v * ANKI_SESS_FIT.vwFrac));
+  }
+
+  function ankiSessFitMinFont(el) {
+    if (!el || !el.classList) return ANKI_SESS_FIT.minQ;
+    if (el.classList.contains('anki-sess-r-body')) return ANKI_SESS_FIT.minR;
+    if (el.classList.contains('anki-sess-q--solo')) return ANKI_SESS_FIT.minSolo;
+    return ANKI_SESS_FIT.minQ;
+  }
+
+  function ankiSessFaceOverflows(el) {
+    if (!el) return false;
+    return (el.scrollWidth > el.clientWidth + 1) || (el.scrollHeight > el.clientHeight + 2);
+  }
+
+  function fitSessionCardFaces(root, opts) {
+    opts = opts || {};
+    var host = root;
+    if (!host || !host.querySelector) return;
+    var scene = host.querySelector('.anki-deck-scene');
+    var card = host.querySelector('.anki-deck-card') || host.querySelector('.anki-session');
+    var qEl = host.querySelector('.anki-sess-q');
+    var rEl = host.querySelector('.anki-sess-r-body');
+    var faces = [];
+    if (qEl) faces.push(qEl);
+    if (rEl) faces.push(rEl);
+    if (!faces.length) return;
+
+    faces.forEach(function (el) {
+      el.style.fontSize = '';
+      el.style.whiteSpace = '';
+      if (el.classList && el.classList.remove) el.classList.remove('anki-sess-face--wrap');
+    });
+    if (scene) {
+      scene.style.maxWidth = '';
+      scene.style.width = '';
+    }
+    if (card) {
+      card.style.width = '';
+      try { card.style.removeProperty('max-width'); } catch (eRm) { card.style.maxWidth = ''; }
+    }
+
+    var vw = opts.viewportWidth;
+    if (vw == null) {
+      vw = (typeof window !== 'undefined' && window.innerWidth) ? window.innerWidth : ANKI_SESS_FIT.cap;
+    }
+    var maxW = ankiSessFitMaxWidth(vw);
+    var startW = (scene && scene.clientWidth) || (card && card.clientWidth) || ANKI_SESS_FIT.baseMax;
+    if (!(startW > 0)) startW = ANKI_SESS_FIT.baseMax;
+    var width = Math.min(startW, maxW);
+
+    function applyWidth(w) {
+      var px = Math.round(w) + 'px';
+      if (scene) {
+        scene.style.maxWidth = px;
+        scene.style.width = px;
+      }
+      if (card) {
+        card.style.width = px;
+        try { card.style.setProperty('max-width', px, 'important'); } catch (eSet) {
+          card.style.maxWidth = px;
+        }
+      }
+    }
+
+    function anyOverflow() {
+      return faces.some(ankiSessFaceOverflows);
+    }
+
+    void (host.offsetWidth);
+    applyWidth(width);
+    void (host.offsetWidth);
+
+    var growGuard = 0;
+    while (growGuard < 40 && width < maxW && anyOverflow()) {
+      width = Math.min(maxW, width + ANKI_SESS_FIT.growStep);
+      applyWidth(width);
+      void (host.offsetWidth);
+      growGuard++;
+    }
+
+    var getCs = opts.getComputedStyle || (typeof window !== 'undefined' && window.getComputedStyle) || null;
+    faces.forEach(function (el) {
+      var cs = getCs ? getCs(el) : null;
+      var base = parseFloat(cs && cs.fontSize) || (el.classList && el.classList.contains('anki-sess-q--solo') ? 22 : 14);
+      var min = ankiSessFitMinFont(el);
+      var size = base;
+      el.style.fontSize = size + 'px';
+      var guard = 0;
+      while (guard < 40 && size > min && ankiSessFaceOverflows(el)) {
+        size -= ANKI_SESS_FIT.fontStep;
+        if (size < min) size = min;
+        el.style.fontSize = size + 'px';
+        guard++;
+      }
+    });
+
+    if (!opts.skipLatex && typeof window.fitLatexPreviewMath === 'function') {
+      window.fitLatexPreviewMath(host);
+    }
+
+    faces.forEach(function (el) {
+      if (!ankiSessFaceOverflows(el)) return;
+      el.style.whiteSpace = 'pre-wrap';
+      if (el.classList && el.classList.add) el.classList.add('anki-sess-face--wrap');
+    });
+  }
+
+  window.ankiSessFitMaxWidth = ankiSessFitMaxWidth;
+  window.ankiSessFitMinFont = ankiSessFitMinFont;
+  window.fitSessionCardFaces = fitSessionCardFaces;
+
   /** Charge MathLive puis re-peint les faces session (Synchrotron n’avait pas ce pipeline). */
   function hydrateSessionLatex(root) {
     var c = S.current;
@@ -1179,7 +1309,21 @@
     var faces = sessionFaces(c);
     var q = faces.prompt || '';
     var r = (S.showAnswer && faces.answer) ? (faces.answer || '') : '';
-    if (!sessFaceNeedsMath(q) && !sessFaceNeedsMath(r)) return Promise.resolve();
+
+    function runFit() {
+      fitSessionCardFaces(host);
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(function () {
+          if (S.current !== c) return;
+          fitSessionCardFaces(host);
+        });
+      }
+    }
+
+    if (!sessFaceNeedsMath(q) && !sessFaceNeedsMath(r)) {
+      runFit();
+      return Promise.resolve();
+    }
 
     var chain = Promise.resolve();
     if (typeof window.ensureScriptsForTab === 'function') {
@@ -1195,18 +1339,12 @@
       if (rWrap && r) rWrap.innerHTML = formatSessFace(r);
       var dockQ = document.querySelector('.sync-dock-detail-q');
       if (dockQ) dockQ.innerHTML = formatSessFace(q);
-      if (typeof window.fitLatexPreviewMath === 'function') {
-        window.fitLatexPreviewMath(host);
-        /* 2e passe après layout MathLive (multi-lignes / displaylines) */
-        requestAnimationFrame(function () {
-          if (S.current !== c) return;
-          window.fitLatexPreviewMath(host);
-        });
-      }
+      runFit();
     }).catch(function (err) {
       if (typeof console !== 'undefined' && console.warn) {
         console.warn('[Synchrotron] hydrate LaTeX', err);
       }
+      try { fitSessionCardFaces(host); } catch (eFit) { /* ignore */ }
     });
   }
   function cardTypeKindOf(c) {
