@@ -50,6 +50,9 @@ console.log('\n=== CSS : nowrap session, wrap seulement en secours ===\n');
 
 const sessQ = css.match(/#ovAnkiSession \.anki-sess-q \{[\s\S]*?\n\}/);
 assert(sessQ && /white-space:\s*nowrap/.test(sessQ[0]), '#ovAnkiSession .anki-sess-q : nowrap');
+assert(sessQ && /text-align:\s*center/.test(sessQ[0]), 'question : centrée');
+assert(/#ovAnkiSession \.anki-sess-r-body \{[\s\S]*?text-align:\s*center/.test(css),
+  'réponse : centrée');
 assert(sessQ && /overflow-x:\s*clip/.test(sessQ[0]), 'question : overflow-x clip (pas de débord ni scrollbar)');
 assert(/#ovAnkiSession \.anki-sess-r-body \{[\s\S]*?white-space:\s*nowrap/.test(css),
   'réponse : nowrap');

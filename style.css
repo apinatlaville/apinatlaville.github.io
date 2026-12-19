@@ -3315,6 +3315,7 @@ body.anki-session-lock #ovAnkiSession.anki-deck-ov {
  color: var(--mut);
  background: transparent;
  border: none;
+ text-align: center;
  white-space: nowrap;
  word-break: normal;
  overflow-wrap: normal;
@@ -3330,6 +3331,7 @@ body.anki-session-lock #ovAnkiSession.anki-deck-ov {
  color: var(--txt);
 }
 #ovAnkiSession .anki-sess-r-body {
+ text-align: center;
  white-space: nowrap;
  word-break: normal;
  overflow-wrap: normal;
