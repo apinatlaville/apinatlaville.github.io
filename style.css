@@ -2971,7 +2971,7 @@ body.anki-session-lock #ovAnkiSession.anki-deck-ov {
  margin-bottom: 4px;
 }
 #ovAnkiSession .anki-sess-r-body {
- overflow-x: hidden;
+ overflow-x: clip;
  overflow-y: visible;
  max-width: 100%;
  min-width: 0;
@@ -3318,10 +3318,11 @@ body.anki-session-lock #ovAnkiSession.anki-deck-ov {
  white-space: nowrap;
  word-break: normal;
  overflow-wrap: normal;
- overflow-x: hidden;
+ overflow-x: clip;
  overflow-y: visible;
  max-width: 100%;
  min-width: 0;
+ padding-bottom: 2px;
 }
 #ovAnkiSession .anki-sess-q--solo {
  font-size: 22px;
@@ -3332,7 +3333,7 @@ body.anki-session-lock #ovAnkiSession.anki-deck-ov {
  white-space: nowrap;
  word-break: normal;
  overflow-wrap: normal;
- overflow-x: hidden;
+ overflow-x: clip;
  overflow-y: visible;
  max-width: 100%;
  min-width: 0;
